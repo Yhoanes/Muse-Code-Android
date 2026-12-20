@@ -1,0 +1,15 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.jar binary
+*.dex binary
+*.so binary
+*.zst binary
+*.gz binary
+*.zip binary
+*.p12 binary
+env/overlay/bin/mc-box binary
+env/overlay/bin/rg binary

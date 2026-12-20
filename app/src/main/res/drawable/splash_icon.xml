@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ system splash icon for Muse Code for Android.
+  Uses the rounded navy M emblem (crisp contrast on both Dark #161616 and Light #F8F8F8).
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:gravity="center">
+        <color android:color="@android:color/transparent" />
+    </item>
+    <item
+        android:width="92dp"
+        android:height="92dp"
+        android:gravity="center">
+        <bitmap
+            android:src="@drawable/ic_launcher_logo"
+            android:gravity="fill"
+            android:filter="true" />
+    </item>
+</layer-list>

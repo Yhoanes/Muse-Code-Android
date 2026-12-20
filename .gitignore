@@ -1,0 +1,11 @@
+build/*
+!build/tools/
+dist/
+*.apk
+*.idsig
+*.keystore
+*.p12
+*.jks
+keystore.env
+core/muse-core.tar.zst
+core/muse-core.tar.zst.part-*

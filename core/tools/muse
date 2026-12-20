@@ -1,0 +1,36 @@
+#!/system/bin/sh
+case "$0" in
+  */*) RBIN="$(cd "${0%/*}" && pwd)" ;;
+  *) RBIN="$(pwd)" ;;
+esac
+RT="$(cd "$RBIN/.." && pwd)"
+FILES_DIR="$(cd "$RT/.." && pwd)"
+unset LD_LIBRARY_PATH
+unset LD_PRELOAD
+export HOME="${HOME:-$FILES_DIR}"
+export PREFIX="${PREFIX:-$FILES_DIR/usr}"
+export TMPDIR="${TMPDIR:-$PREFIX/tmp}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$FILES_DIR/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$FILES_DIR/.local/share}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$FILES_DIR/.cache}"
+export MUSE_AUTH_PATH="${MUSE_AUTH_PATH:-$XDG_CONFIG_HOME/muse/auth.json}"
+export MUSE_NO_AUTO_UPDATE=1
+export SSL_CERT_FILE="${SSL_CERT_FILE:-$RT/certs/ca-certificates.crt}"
+export SSL_CERT_DIR="${SSL_CERT_DIR:-$RT/certs}"
+export CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-$RT/certs/ca-certificates.crt}"
+export SHELL="${SHELL:-$RBIN/bash}"
+export BROWSER="${BROWSER:-$RBIN/xdg-open}"
+/system/bin/mkdir -p "$TMPDIR" "$XDG_CONFIG_HOME/muse" 2>/dev/null || true
+
+case "${1:-}" in
+  --web)
+    shift
+    exec "$RBIN/muse-host" "$@"
+    ;;
+  serve|login|logout|whoami|schema|version|--version|-v|--help|-h|mcp|plugins|skills|config|export|trace|doctor)
+    exec "$RT/bin/muse.elf" "$@"
+    ;;
+  *)
+    exec "$RT/bin/muse.elf" --disable-sandbox "$@"
+    ;;
+esac

@@ -1,0 +1,25 @@
+NOTICE — Muse Code for Android (com.mc.ide)
+==============================================
+
+Muse Code for Android is an unofficial community client created by Yhoanes.
+It is not affiliated with, endorsed by, or sponsored by Meta.
+
+Third-Party Components:
+1. Helicon (https://github.com/HarjjotSinghh/helicon) — v0.23.8
+   Copyright (c) 2026 Harjot Singh Rana and contributors.
+   Licensed under the MIT License.
+
+2. @muse-code/sdk (https://github.com/meta-models/muse-code-sdk)
+   Licensed under the MIT License.
+
+3. @harjjotsinghh/aonia (https://github.com/HarjjotSinghh/aonia)
+   Copyright (c) Harjot Singh Rana.
+   Licensed under the MIT License.
+
+4. Meta Muse Code CLI (`muse-aarch64-linux` v1.5.1-R11278.1)
+   Distributed via https://dev.meta.ai / https://api.meta.ai.
+   "Muse" and "Muse Code" are trademarks of Meta.
+   Distributed with deterministic Android DNS/hosts path redirection
+   to /data/data/com.mc.ide/files/etc/{resolv.conf,hosts} for unrooted Android.
+
+5. Node.js v24.22.3 LTS, glibc 2.44, Zstandard (BSD-3), Android Bionic userspace.

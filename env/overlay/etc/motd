@@ -1,0 +1,5 @@
+Welcome to Muse Code for Android (v1.5.1-r1 — Native ARM64)!
+  * Package manager:  pkg update && pkg install <pkg>
+  * Muse Code CLI:    muse --version
+  * Shizuku shell:    rish -c "<command>"
+  * Fix paths:        mc-fix-paths
