@@ -20,14 +20,14 @@
   </p>
 
   <p>
-    <a href="https://yhoanes.github.io/"><b>Official Website</b></a> &nbsp;&bull;&nbsp;
+    <a href="https://yhoanes.github.io/muse-android/"><b>Official Website</b></a> &nbsp;&bull;&nbsp;
     <a href="https://github.com/Yhoanes/Muse-Code-Android/releases/latest"><b>Download Signed APK (v1.5.1-r1)</b></a> &nbsp;&bull;&nbsp;
     <a href="https://github.com/Yhoanes/antigravity-android-plugins"><b>ARM64 Plugin Marketplace</b></a>
   </p>
 
   <!-- arm64-suite-badges -->
   <p align="center">
-    <a href="https://yhoanes.github.io/"><img src="https://img.shields.io/badge/Website-yhoanes.github.io-5e9eff?style=flat-square&amp;labelColor=0d1117" alt="Official Website" /></a>
+    <a href="https://yhoanes.github.io/muse-android/"><img src="https://img.shields.io/badge/Website-yhoanes.github.io-5e9eff?style=flat-square&amp;labelColor=0d1117" alt="Official Website" /></a>
     <a href="https://github.com/Yhoanes/Muse-Code-Android/releases/latest"><img src="https://img.shields.io/github/v/release/Yhoanes/Muse-Code-Android?label=APK%20Release&amp;color=34d399&amp;labelColor=0d1117&amp;style=flat-square" alt="Latest APK Release" /></a>
     <a href="https://discord.gg/BuMGkGCtBv"><img src="https://img.shields.io/badge/Discord-ARM64%20%26%20AI%20Lab-5865F2?style=flat-square&amp;logo=discord&amp;logoColor=white&amp;labelColor=0d1117" alt="Discord Community" /></a>
     <a href="https://yhoanes.github.io/#support"><img src="https://img.shields.io/badge/Sponsor-USDT%20%C2%B7%20Binance-4c8dff?style=flat-square&amp;logo=tether&amp;logoColor=white&amp;labelColor=0d1117" alt="Sponsor Project" /></a>
@@ -171,5 +171,5 @@ Pursuant to **Section 4 of the Apache License, Version 2.0**, this Work is licen
 * **Strict Non-Commercial Restriction (`NC`):** Selling, monetizing, charging any fee, paywall, or subscription, bundling in commercial hardware/software/services, or removing/obscuring attribution is **strictly prohibited** without prior written authorization from **Yhoanes**.
 
 <div align="center">
-  <p><font color="#7d8590">Copyright &copy; 2026 <a href="https://github.com/Yhoanes">Yhoanes</a> &nbsp;&bull;&nbsp; <a href="https://yhoanes.github.io/">Website</a> &nbsp;&bull;&nbsp; <a href="https://yhoanes.github.io/#support">Sponsor / Donate</a> &nbsp;&bull;&nbsp; <a href="LICENSE">Non-Commercial &amp; Attribution License (BY-NC)</a></font></p>
+  <p><font color="#7d8590">Copyright &copy; 2026 <a href="https://github.com/Yhoanes">Yhoanes</a> &nbsp;&bull;&nbsp; <a href="https://yhoanes.github.io/muse-android/">Website</a> &nbsp;&bull;&nbsp; <a href="https://yhoanes.github.io/#support">Sponsor / Donate</a> &nbsp;&bull;&nbsp; <a href="LICENSE">Non-Commercial &amp; Attribution License (BY-NC)</a></font></p>
 </div>
