@@ -48,6 +48,13 @@ public final class EngineBridge {
     private static final long MAX_EXTRACTED_TOTAL_BYTES = 600L * 1024L * 1024L;
     private static final int MAX_ZIP_ENTRIES = 5000;
     private static final int MAX_HOOK_OUTPUT_BYTES = 32768;
+    // Post-install hooks legitimately run package installs/downloads (e.g. the
+    // GitHub plugin bridge runs `pkg update && pkg install git gh`), which
+    // routinely take far longer than the previous 20s limit on slow mirrors.
+    // Timing out mid-install killed the shell but orphaned the installer
+    // children still writing the shared PREFIX — a half-installed toolchain
+    // that then broke every subsequent task.
+    private static final int HOOK_TIMEOUT_SECONDS = 240;
 
     private final RuntimeManager runtime;
     private volatile String cachedRemoteCatalogJson = null;
@@ -557,12 +564,14 @@ public final class EngineBridge {
             out.put("updatedCount", updatedNames.length());
             out.put("updated", updatedNames);
             return out.toString();
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            com.mc.ide.core.CrashReporter.reportNonFatal(
+                    runtime.appContext(), "EngineBridge.syncCatalogAndAutoUpdatePlugins", e);
             try {
                 out.put("ok", false);
                 out.put("error", String.valueOf(e.getMessage()));
                 out.put("updatedCount", 0);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             return out.toString();
         } finally {
@@ -822,28 +831,37 @@ public final class EngineBridge {
             res.put("skills", hookRes.optJSONArray("skills"));
             res.put("reloaded", reloadEngineConfigBool());
             return res.toString();
-        } catch (Exception e) {
-            tmpZip.delete();
-            deleteRecursive(stagingDir);
-            if (swappedTarget) {
-                deleteRecursive(targetDir);
-                if (hadPreviousInstall && backupDir.exists()) {
-                    if (!backupDir.renameTo(targetDir)) {
-                        try {
-                            copyRecursive(backupDir, targetDir);
-                        } catch (Exception ignored) {
+        } catch (Throwable e) {
+            // Throwable: an Error (e.g. OOM while extracting a large plugin zip)
+            // must surface as ok:false JSON, not escape the JS-bridge worker
+            // thread and kill it (and with it, the pending UI callback) silently.
+            com.mc.ide.core.CrashReporter.reportNonFatal(
+                    runtime.appContext(), "EngineBridge.installMarketplacePlugin", e);
+            try {
+                tmpZip.delete();
+                deleteRecursive(stagingDir);
+                if (swappedTarget) {
+                    deleteRecursive(targetDir);
+                    if (hadPreviousInstall && backupDir.exists()) {
+                        if (!backupDir.renameTo(targetDir)) {
+                            try {
+                                copyRecursive(backupDir, targetDir);
+                            } catch (Throwable ignored) {
+                            }
+                            deleteRecursive(backupDir);
                         }
-                        deleteRecursive(backupDir);
+                        mirrorCompatPluginPath(safeName, targetDir);
+                    } else {
+                        deleteRecursive(new File(new File(runtime.getGeminiDir(), "config/plugins"), safeName));
                     }
-                    mirrorCompatPluginPath(safeName, targetDir);
-                } else {
-                    deleteRecursive(new File(new File(runtime.getGeminiDir(), "config/plugins"), safeName));
                 }
+            } catch (Throwable ignored) {
+                // Rollback is best-effort; still report the original failure below.
             }
             try {
                 res.put("ok", false);
                 res.put("error", String.valueOf(e.getMessage()));
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             return res.toString();
         }
@@ -990,6 +1008,14 @@ public final class EngineBridge {
         }
     }
 
+    private static String hookOutputTail(java.io.ByteArrayOutputStream tailBuf) {
+        synchronized (tailBuf) {
+            byte[] rawTail = tailBuf.toByteArray();
+            int start = Math.max(0, rawTail.length - 512);
+            return new String(rawTail, start, rawTail.length - start, StandardCharsets.UTF_8).trim();
+        }
+    }
+
     private JSONObject runPostInstallAndWireMuse(String safeName, File targetDir, String version, String sha256)
             throws Exception {
         File filesDir = runtime.appContext().getFilesDir();
@@ -1061,26 +1087,30 @@ public final class EngineBridge {
             drainer.setDaemon(true);
             drainer.start();
 
-            boolean finished = p.waitFor(20, TimeUnit.SECONDS);
+            boolean finished = p.waitFor(HOOK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (finished) {
                 hookExit = p.exitValue();
                 drainer.join(2000);
             } else {
+                // Kill the whole tree (shell + pkg/mc-box/curl children), not
+                // just the shell: orphaned installers keep mutating the shared
+                // PREFIX while the caller rolls back and the app keeps running.
+                try {
+                    p.descendants().forEach(java.lang.ProcessHandle::destroyForcibly);
+                } catch (Throwable ignored) {
+                }
                 p.destroyForcibly();
                 try {
                     pis.close();
                 } catch (Exception ignored) {
                 }
                 drainer.join(1500);
-                throw new IllegalStateException("Plugin post-install timed out after 20s");
+                String tail = hookOutputTail(tailBuf);
+                throw new IllegalStateException("Plugin post-install timed out after "
+                        + HOOK_TIMEOUT_SECONDS + "s" + (tail.isEmpty() ? "" : ": " + tail));
             }
             if (hookExit != 0) {
-                String tail;
-                synchronized (tailBuf) {
-                    byte[] rawTail = tailBuf.toByteArray();
-                    int start = Math.max(0, rawTail.length - 512);
-                    tail = new String(rawTail, start, rawTail.length - start, StandardCharsets.UTF_8).trim();
-                }
+                String tail = hookOutputTail(tailBuf);
                 throw new IllegalStateException("Plugin post-install failed (exit " + hookExit + ")"
                         + (tail.isEmpty() ? "" : ": " + tail));
             }

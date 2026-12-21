@@ -135,6 +135,7 @@ public class MainActivity extends Activity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        com.mc.ide.core.CrashReporter.install(this);
         activeActivity = this;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
@@ -162,6 +163,11 @@ public class MainActivity extends Activity
         splash.setRetryListener(this::retryCore);
         rootLayout.addView(splash.view(), ViewParams.full());
         splash.loadInitial();
+        String previousCrash = com.mc.ide.core.CrashReporter.pendingSummary(this);
+        if (previousCrash != null) {
+            splash.showTransient("Recovered from a previous crash. Full stack trace is in "
+                    + "the exported logs (logs/crash.log).\n" + previousCrash);
+        }
 
         splash.installExitAnimation(this);
 

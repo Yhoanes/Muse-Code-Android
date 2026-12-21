@@ -39,7 +39,9 @@ public final class ShellBridgeInstaller {
     };
 
     private static final String BRIDGE_MARKER = ".zc-bridges";
-    private static final int BRIDGE_FORMAT = 16;
+    // Bumped from 16 so installs predating the atomic bridge writes regenerate
+    // their runtime/bin bridges with the fixed writer on upgrade.
+    private static final int BRIDGE_FORMAT = 17;
 
     private ShellBridgeInstaller() {
     }
@@ -525,7 +527,19 @@ public final class ShellBridgeInstaller {
                 android.system.Os.chmod(tmp.getAbsolutePath(), 0755);
             } catch (Throwable ignored) {
             }
-            if (!tmp.renameTo(file)) {
+            // Atomic rename-over (rename(2) replaces the destination inode):
+            // a running core exec'ing this binary must never observe it missing.
+            boolean swapped = tmp.renameTo(file);
+            if (!swapped) {
+                try {
+                    android.system.Os.rename(tmp.getAbsolutePath(), file.getAbsolutePath());
+                    swapped = true;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!swapped) {
+                // Last resort only — never delete the original before its
+                // replacement is known to be in place.
                 file.delete();
                 tmp.renameTo(file);
             }
@@ -599,17 +613,26 @@ public final class ShellBridgeInstaller {
                 boxBin = new File(prefix, "bin/agy-box");
             }
             if (boxBin.isFile()) {
+                // Create the symlink at a temp path and rename it over the
+                // bridge: delete-then-create left a window where the running
+                // core could exec a missing tool mid-task.
+                File tmpLink = new File(bridge.getParentFile(), "." + bridge.getName() + ".mclinktmp");
+                tmpLink.delete();
                 try {
-                    android.system.Os.lstat(bridge.getAbsolutePath());
-                    bridge.delete();
-                } catch (Throwable ignored) {
-                }
-                try {
-                    android.system.Os.symlink(boxBin.getAbsolutePath(), bridge.getAbsolutePath());
-                    return;
+                    android.system.Os.symlink(boxBin.getAbsolutePath(), tmpLink.getAbsolutePath());
+                    try {
+                        android.system.Os.rename(tmpLink.getAbsolutePath(), bridge.getAbsolutePath());
+                        return;
+                    } catch (Throwable renameErr) {
+                        bridge.delete();
+                        if (tmpLink.renameTo(bridge)) {
+                            return;
+                        }
+                    }
                 } catch (Throwable t) {
                     Log.w(TAG, "mc-box symlink fallback for " + target + ": " + t.getMessage());
                 }
+                tmpLink.delete();
             }
         }
         String p = ShellQuote.quote(prefix.getAbsolutePath());
@@ -676,20 +699,46 @@ public final class ShellBridgeInstaller {
     }
 
     private static void writeTextMode(File target, String content, int octalMode) {
-        try {
-            android.system.Os.lstat(target.getAbsolutePath());
-            target.delete();
-        } catch (Throwable ignored) {
+        atomicWrite(target, content.getBytes(Charset.forName("UTF-8")), octalMode);
+    }
+
+    /**
+     * Writes {@code data} to a sibling temp file, chmods it, then renames it
+     * over {@code target}. Rename-over is atomic and replaces a symlink itself
+     * (never writes through it), and readers/execs never observe a missing or
+     * partially written file — unlike the previous delete-then-write scheme.
+     */
+    private static boolean atomicWrite(File target, byte[] data, int octalMode) {
+        File parent = target.getParentFile();
+        if (parent == null) {
+            return false;
         }
-        try (OutputStream out = new FileOutputStream(target)) {
-            out.write(content.getBytes(Charset.forName("UTF-8")));
+        File tmp = new File(parent, "." + target.getName() + ".mctmp");
+        try {
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                out.write(data);
+            }
+            tmp.setReadable(true, false);
+            tmp.setExecutable(true, false);
+            try {
+                android.system.Os.chmod(tmp.getAbsolutePath(), octalMode);
+            } catch (Throwable ignored) {
+            }
+            try {
+                android.system.Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
+                return true;
+            } catch (Throwable renameErr) {
+                target.delete();
+                boolean ok = tmp.renameTo(target);
+                if (!ok) {
+                    tmp.delete();
+                }
+                return ok;
+            }
         } catch (IOException e) {
+            tmp.delete();
             Log.w(TAG, "cannot write " + target + ": " + e.getMessage());
-            return;
-        }
-        try {
-            android.system.Os.chmod(target.getAbsolutePath(), octalMode);
-        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -742,22 +791,8 @@ public final class ShellBridgeInstaller {
     }
 
     private static void writeScript(File bridge, String script) {
-        try {
-            android.system.Os.lstat(bridge.getAbsolutePath());
-            bridge.delete();
-        } catch (Throwable ignored) {
-        }
-        try (OutputStream out = new FileOutputStream(bridge)) {
-            out.write(script.getBytes(Charset.forName("UTF-8")));
-        } catch (IOException e) {
-            Log.w(TAG, "cannot write bridge " + bridge + ": " + e.getMessage());
-            return;
-        }
-        bridge.setReadable(true, false);
-        bridge.setExecutable(true, false);
-        try {
-            android.system.Os.chmod(bridge.getAbsolutePath(), 0755);
-        } catch (Throwable ignored) {
+        if (!atomicWrite(bridge, script.getBytes(Charset.forName("UTF-8")), 0755)) {
+            Log.w(TAG, "cannot write bridge " + bridge);
         }
     }
 }

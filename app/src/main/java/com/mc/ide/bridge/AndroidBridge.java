@@ -140,9 +140,37 @@ public final class AndroidBridge {
 
     private void triggerBackgroundPluginCatalogSync() {
         Thread worker = new Thread(() -> {
-            String raw = engine.syncCatalogAndAutoUpdatePlugins(false);
-            notifyWebViewPluginsUpdatedIfNeeded(raw);
+            try {
+                String raw = engine.syncCatalogAndAutoUpdatePlugins(false);
+                notifyWebViewPluginsUpdatedIfNeeded(raw);
+            } catch (Throwable t) {
+                android.util.Log.e("AndroidBridge", "McPluginAutoSync failed", t);
+                com.mc.ide.core.CrashReporter.reportNonFatal(appContext, "AndroidBridge.McPluginAutoSync", t);
+            }
         }, "McPluginAutoSync");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /**
+     * Runs a plugin job on a daemon worker, guaranteeing the JS callback always
+     * fires: an escaping Error previously killed the worker thread silently and
+     * left the Web UI spinning forever with no error and no log.
+     */
+    private void startPluginWorker(String threadName, final String callbackId,
+                                   final java.util.function.Supplier<String> job) {
+        Thread worker = new Thread(() -> {
+            String raw;
+            try {
+                raw = job.get();
+            } catch (Throwable t) {
+                android.util.Log.e("AndroidBridge", threadName + " failed", t);
+                com.mc.ide.core.CrashReporter.reportNonFatal(appContext, "AndroidBridge." + threadName, t);
+                String msg = String.valueOf(t.getMessage()).replace("\\", "\\\\").replace("\"", "'");
+                raw = "{\"ok\":false,\"error\":\"Plugin operation failed: " + msg + "\"}";
+            }
+            emitPluginCallback(callbackId, raw);
+        }, threadName);
         worker.setDaemon(true);
         worker.start();
     }
@@ -305,13 +333,11 @@ public final class AndroidBridge {
             emitPluginCallback(callbackId, "{\"ok\":false,\"error\":\"Unauthorized\"}");
             return;
         }
-        Thread worker = new Thread(() -> {
+        startPluginWorker("McPluginAutoUpdate", callbackId, () -> {
             String raw = engine.syncCatalogAndAutoUpdatePlugins(forceRefresh);
             notifyWebViewPluginsUpdatedIfNeeded(raw);
-            emitPluginCallback(callbackId, raw);
-        }, "McPluginAutoUpdate");
-        worker.setDaemon(true);
-        worker.start();
+            return raw;
+        });
     }
 
     private void emitPluginCallback(final String callbackId, final String resultJson) {
@@ -350,12 +376,8 @@ public final class AndroidBridge {
             emitPluginCallback(callbackId, "{\"ok\":false,\"error\":\"Unauthorized bridge request\"}");
             return;
         }
-        Thread worker = new Thread(() -> {
-            String raw = engine.installMarketplacePlugin(pluginName, archiveUrl, catalogId, marketplace, version);
-            emitPluginCallback(callbackId, raw);
-        }, "OcPluginInstall");
-        worker.setDaemon(true);
-        worker.start();
+        startPluginWorker("OcPluginInstall", callbackId,
+                () -> engine.installMarketplacePlugin(pluginName, archiveUrl, catalogId, marketplace, version));
     }
 
     @JavascriptInterface
@@ -367,12 +389,8 @@ public final class AndroidBridge {
             emitPluginCallback(callbackId, "{\"ok\":false,\"error\":\"Unauthorized bridge request\"}");
             return;
         }
-        Thread worker = new Thread(() -> {
-            String raw = engine.toggleAndroidPlugin(pluginName, enabled);
-            emitPluginCallback(callbackId, raw);
-        }, "OcPluginToggle");
-        worker.setDaemon(true);
-        worker.start();
+        startPluginWorker("OcPluginToggle", callbackId,
+                () -> engine.toggleAndroidPlugin(pluginName, enabled));
     }
 
     @JavascriptInterface
@@ -383,12 +401,8 @@ public final class AndroidBridge {
             emitPluginCallback(callbackId, "{\"ok\":false,\"error\":\"Unauthorized bridge request\"}");
             return;
         }
-        Thread worker = new Thread(() -> {
-            boolean ok = engine.uninstallMarketplacePlugin(pluginName);
-            emitPluginCallback(callbackId, "{\"ok\":" + ok + "}");
-        }, "OcPluginUninstall");
-        worker.setDaemon(true);
-        worker.start();
+        startPluginWorker("OcPluginUninstall", callbackId,
+                () -> "{\"ok\":" + engine.uninstallMarketplacePlugin(pluginName) + "}");
     }
 
     @JavascriptInterface

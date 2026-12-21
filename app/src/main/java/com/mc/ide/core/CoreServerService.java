@@ -34,6 +34,7 @@ public final class CoreServerService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        CrashReporter.install(this);
         runtime = new RuntimeManager(this);
         Log.i(TAG, "state paths: HOME=" + getFilesDir().getAbsolutePath()
                 + " ocConfig=" + runtime.getOcConfigDir().getAbsolutePath()

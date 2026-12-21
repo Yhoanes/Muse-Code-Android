@@ -58,6 +58,16 @@ public final class LogExporter {
         sb.append("Supported ABIs: ").append(Arrays.toString(Build.SUPPORTED_ABIS)).append("\n");
         sb.append("Last Error: ").append(CoreRuntimeState.lastError != null ? CoreRuntimeState.lastError : "none").append("\n");
         sb.append("Server URL: ").append(CoreRuntimeState.serverUrl != null ? CoreRuntimeState.serverUrl : "none").append("\n");
+        sb.append("\n=== Java Crash Log (files/logs/crash.log) ===\n");
+        if (context == null) {
+            sb.append("(context is null; cannot locate crash log)\n");
+        } else {
+            String crashTail = com.mc.ide.core.CrashReporter.readCrashLogTail(
+                    context.getFilesDir(), 128 * 1024);
+            sb.append(crashTail.isEmpty()
+                    ? "(logs/crash.log is empty or does not exist — no Java crash recorded)\n"
+                    : crashTail);
+        }
         sb.append("\n=== Core Log (files/logs/core.log) ===\n");
 
         if (context == null) {
