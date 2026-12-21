@@ -171,6 +171,49 @@ public final class AgyWebViewClient extends WebViewClient {
         return false;
     }
 
+    /**
+     * True when this main-frame request differs from the currently loaded page
+     * only by URL fragment — i.e. an SPA hash navigation (Helicon routes threads
+     * as `#/t/<sessionId>` via `window.location.hash`).
+     *
+     * <p>On desktop Chrome that is a same-document change with no load at all,
+     * but Android WebView still routes it through the navigation/intercept
+     * callbacks with path `/`. Intercepting it with the synthetic index
+     * document forced a full page reload on every thread tap; tapping back and
+     * forth restarted the reload each time, so the chat never visibly changed.
+     * Returning {@code null} here lets WebView perform the native same-document
+     * fragment navigation instead. A genuine reload (same URL incl. fragment)
+     * or a first load with a fragment (deep link, no current page) still goes
+     * through the asset server so boot injection happens exactly once.
+     */
+    private boolean isSameDocumentFragmentNavigation(WebView v, Uri reqUri) {
+        if (v == null || reqUri == null) {
+            return false;
+        }
+        String current = v.getUrl();
+        if (current == null || current.isEmpty() || "about:blank".equals(current)) {
+            return false;
+        }
+        Uri cur;
+        try {
+            cur = Uri.parse(current);
+        } catch (Exception e) {
+            return false;
+        }
+        if (!equalIgnoreFragment(cur, reqUri)) {
+            return false;
+        }
+        return !java.util.Objects.equals(cur.getFragment(), reqUri.getFragment());
+    }
+
+    private static boolean equalIgnoreFragment(Uri a, Uri b) {
+        return java.util.Objects.equals(a.getScheme(), b.getScheme())
+                && java.util.Objects.equals(a.getHost(), b.getHost())
+                && a.getPort() == b.getPort()
+                && java.util.Objects.equals(a.getPath(), b.getPath())
+                && java.util.Objects.equals(a.getQuery(), b.getQuery());
+    }
+
     @Override
     public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
         if (request == null || request.getUrl() == null) {
@@ -203,6 +246,12 @@ public final class AgyWebViewClient extends WebViewClient {
             return null;
         }
 
+        if (request.isForMainFrame() && isCore && isSameDocumentFragmentNavigation(v, reqUri)) {
+            // SPA hash navigation (e.g. thread switch): let WebView handle it
+            // as a same-document change instead of synthetic-reloading the page.
+            return null;
+        }
+
         return assetServer.intercept(
                 context,
                 reqUri,
@@ -229,6 +278,9 @@ public final class AgyWebViewClient extends WebViewClient {
                 return null;
             }
             boolean isMain = "/".equals(u.getPath()) || u.getPath() == null || u.getPath().isEmpty();
+            if (isMain && isSameDocumentFragmentNavigation(v, u)) {
+                return null;
+            }
             return assetServer.intercept(
                     context, u, "GET", port, isMain,
                     bridge.getBridgeAuthToken(), bridge.getRawInterfaceName());
