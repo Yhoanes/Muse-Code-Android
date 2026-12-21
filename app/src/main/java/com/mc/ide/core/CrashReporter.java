@@ -1,12 +1,17 @@
 package com.mc.ide.core;
 
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
@@ -43,6 +48,9 @@ public final class CrashReporter {
     private static final String PREFS = "mc_crash_reporter";
     private static final String KEY_SEEN_TS = "seen_crash_ts";
     private static final String HEADER_PREFIX = "=== CRASH ts=";
+    /** User-visible log folder: {@code Download/Muse_Code} (crash-*.txt, errors.txt, app.log.txt). */
+    public static final String EXTERNAL_DIR_NAME = "Muse_Code";
+    private static final long MAX_EXTERNAL_APPEND_BYTES = 512 * 1024L;
     private static final Charset UTF8 = StandardCharsets.UTF_8;
 
     private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
@@ -78,6 +86,52 @@ public final class CrashReporter {
             }
         });
         Log.i(TAG, "crash reporter installed (log: logs/" + CRASH_LOG_NAME + ")");
+        // Startup marker: if the process dies during launch (including native
+        // aborts the Java handler cannot catch), app.log.txt shows a START line
+        // with no matching READY line, localizing the death to the startup phase.
+        String startLine = "START ts=" + System.currentTimeMillis()
+                + " date=" + nowStamp()
+                + " pid=" + android.os.Process.myPid()
+                + " version=" + safeVersion(appContextRef);
+        appendInternalLine(appContextRef, "=== " + startLine + " ===");
+        externalAppend(appContextRef, "app.log.txt", startLine + "\n");
+    }
+
+    /** Records that the UI became ready in this process (paired with the START marker). */
+    public static void markReady(Context context) {
+        if (context == null) {
+            return;
+        }
+        Context ctx = context.getApplicationContext();
+        String line = "READY ts=" + System.currentTimeMillis()
+                + " date=" + nowStamp()
+                + " pid=" + android.os.Process.myPid();
+        appendInternalLine(ctx, "=== " + line + " ===");
+        externalAppend(ctx, "app.log.txt", line + "\n");
+    }
+
+    private static String nowStamp() {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+    }
+
+    private static synchronized void appendInternalLine(Context context, String line) {
+        if (context == null) {
+            return;
+        }
+        try {
+            File dir = new File(context.getFilesDir(), "logs");
+            if (!dir.isDirectory()) {
+                dir.mkdirs();
+            }
+            File logFile = new File(dir, CRASH_LOG_NAME);
+            rotateIfLarge(logFile);
+            try (Writer out = new OutputStreamWriter(new FileOutputStream(logFile, true), UTF8)) {
+                out.write(line);
+                out.write('\n');
+                out.flush();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Records a throwable that was caught by a background thread instead of crashing the process. */
@@ -155,6 +209,149 @@ public final class CrashReporter {
         return new File(new File(filesDir, "logs"), CRASH_LOG_NAME);
     }
 
+    // ------------------------------------------------------------------
+    // User-visible logs in Download/Muse_Code (best-effort; internal log above
+    // remains the fallback when external storage is unavailable).
+    // ------------------------------------------------------------------
+
+    /** Appends text to a file in Download/Muse_Code. Direct path first (works with All-files access), then MediaStore (API 29+). */
+    private static void externalAppend(Context context, String fileName, String text) {
+        if (context == null || text == null || text.isEmpty()) {
+            return;
+        }
+        try {
+            if (externalWriteDirect(fileName, text, true)) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            externalWriteMediaStore(context, fileName, text, true);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Writes a new text file in Download/Muse_Code (unique name per crash). */
+    private static void externalWriteNew(Context context, String fileName, String text) {
+        if (context == null || text == null) {
+            return;
+        }
+        try {
+            if (externalWriteDirect(fileName, text, false)) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            externalWriteMediaStore(context, fileName, text, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean externalWriteDirect(String fileName, String text, boolean append) {
+        File dir = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), EXTERNAL_DIR_NAME);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            return false;
+        }
+        File target = new File(dir, fileName);
+        if (append) {
+            rotateExternalIfLarge(target);
+        }
+        try (OutputStream out = new FileOutputStream(target, append)) {
+            out.write(text.getBytes(UTF8));
+            out.flush();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static void rotateExternalIfLarge(File target) {
+        try {
+            if (target.isFile() && target.length() > MAX_EXTERNAL_APPEND_BYTES) {
+                File rotated = new File(target.getParentFile(), target.getName() + ".1");
+                rotated.delete();
+                target.renameTo(rotated);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void externalWriteMediaStore(Context context, String fileName, String text,
+                                                boolean append) throws Exception {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return;
+        }
+        Uri uri = append ? findMediaStoreUri(context, fileName) : null;
+        boolean inserted = false;
+        if (uri == null) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+            values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+            values.put(MediaStore.Downloads.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/" + EXTERNAL_DIR_NAME + "/");
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) {
+                return;
+            }
+            inserted = true;
+        }
+        try (OutputStream out = context.getContentResolver().openOutputStream(uri, append ? "wa" : "w")) {
+            if (out == null) {
+                return;
+            }
+            out.write(text.getBytes(UTF8));
+            out.flush();
+        }
+        if (inserted) {
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.Downloads.IS_PENDING, 0);
+            context.getContentResolver().update(uri, done, null, null);
+        }
+    }
+
+    private static Uri findMediaStoreUri(Context context, String fileName) {
+        try (android.database.Cursor cursor = context.getContentResolver().query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[]{MediaStore.Downloads._ID},
+                MediaStore.Downloads.DISPLAY_NAME + "=? AND " + MediaStore.Downloads.RELATIVE_PATH + "=?",
+                new String[]{fileName, Environment.DIRECTORY_DOWNLOADS + "/" + EXTERNAL_DIR_NAME + "/"},
+                null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                long id = cursor.getLong(0);
+                return Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        String.valueOf(id));
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** Last ~16 KiB of files/logs/core.log as text (for crash .txt context), or "". */
+    private static String coreLogTail(File filesDir) {
+        if (filesDir == null) {
+            return "";
+        }
+        File logFile = new File(new File(filesDir, "logs"), "core.log");
+        if (!logFile.isFile() || logFile.length() == 0) {
+            return "";
+        }
+        try (RandomAccessFile raf = new RandomAccessFile(logFile, "r")) {
+            long len = raf.length();
+            long start = Math.max(0L, len - 16 * 1024L);
+            raf.seek(start);
+            byte[] buf = new byte[(int) (len - start)];
+            raf.readFully(buf);
+            String chunk = new String(buf, UTF8);
+            int nl = start > 0 ? chunk.indexOf('\n') : -1;
+            return nl >= 0 ? chunk.substring(nl + 1) : chunk;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private static long parseHeaderTs(String record) {
         try {
             String rest = record.substring(HEADER_PREFIX.length());
@@ -198,9 +395,22 @@ public final class CrashReporter {
         sb.append(trace.toString());
         sb.append('\n');
 
+        String recordText = sb.toString();
         try (Writer out = new OutputStreamWriter(new FileOutputStream(logFile, true), UTF8)) {
-            out.write(sb.toString());
+            out.write(recordText);
             out.flush();
+        }
+        // Mirror to Download/Muse_Code so the user can find it without the
+        // in-app exporter: one crash-<timestamp>.txt per crash, non-fatals
+        // appended to errors.txt (both with the full stack trace).
+        if ("CRASH".equals(kind)) {
+            String fileName = "crash-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+                    .format(new Date()) + ".txt";
+            String tail = coreLogTail(filesDir);
+            externalWriteNew(context, fileName, recordText
+                    + (tail.isEmpty() ? "" : "\n--- core.log tail (files/logs/core.log) ---\n" + tail));
+        } else {
+            externalAppend(context, "errors.txt", recordText);
         }
         Log.e(TAG, kind + " recorded to logs/" + CRASH_LOG_NAME + " (" + where + "): "
                 + throwable.getClass().getSimpleName());

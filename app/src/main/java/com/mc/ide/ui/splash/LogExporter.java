@@ -58,6 +58,8 @@ public final class LogExporter {
         sb.append("Supported ABIs: ").append(Arrays.toString(Build.SUPPORTED_ABIS)).append("\n");
         sb.append("Last Error: ").append(CoreRuntimeState.lastError != null ? CoreRuntimeState.lastError : "none").append("\n");
         sb.append("Server URL: ").append(CoreRuntimeState.serverUrl != null ? CoreRuntimeState.serverUrl : "none").append("\n");
+        sb.append("External crash logs (auto-written): Download/Muse_Code/crash-*.txt, "
+                + "Download/Muse_Code/errors.txt, Download/Muse_Code/app.log.txt (START/READY markers)\n");
         sb.append("\n=== Java Crash Log (files/logs/crash.log) ===\n");
         if (context == null) {
             sb.append("(context is null; cannot locate crash log)\n");
@@ -129,9 +131,11 @@ public final class LogExporter {
             String report = collectDiagnostics(context);
             File savedFile = null;
 
-            File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File downloadsDir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), com.mc.ide.core.CrashReporter.EXTERNAL_DIR_NAME);
             if (downloadsDir != null && (downloadsDir.exists() || downloadsDir.mkdirs())) {
-                File target = new File(downloadsDir, "muse-core.log");
+                String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+                File target = new File(downloadsDir, "muse-logs-" + stamp + ".txt");
                 try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(target), UTF8)) {
                     writer.write(report);
                     savedFile = target;

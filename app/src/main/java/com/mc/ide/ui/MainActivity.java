@@ -254,6 +254,7 @@ public class MainActivity extends Activity
     /** Idempotent; called by AndroidBridge.onUiReady() on the main thread. */
     public void dismissSplash() {
         Log.i(TAG, "dismissSplash: fading out splashView (280ms)");
+        com.mc.ide.core.CrashReporter.markReady(this);
         splash.dismiss();
     }
 

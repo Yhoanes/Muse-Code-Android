@@ -27,6 +27,9 @@ public final class UpdateApkProvider extends ContentProvider {
 
     @Override
     public boolean onCreate() {
+        // ContentProvider.onCreate runs before any Activity/Service in this
+        // process, so install the crash handler as early as anything can.
+        com.mc.ide.core.CrashReporter.install(getContext());
         return true;
     }
 

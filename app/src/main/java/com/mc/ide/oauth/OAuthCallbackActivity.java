@@ -29,6 +29,7 @@ public final class OAuthCallbackActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        com.mc.ide.core.CrashReporter.install(this);
         Log.i(TAG, "OAuth callback trampoline invoked: "
                 + (getIntent() != null ? getIntent().getDataString() : "null"));
         bringAppToFront(this);

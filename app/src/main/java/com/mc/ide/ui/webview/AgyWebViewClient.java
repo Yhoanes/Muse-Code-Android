@@ -187,6 +187,17 @@ public final class AgyWebViewClient extends WebViewClient {
      * through the asset server so boot injection happens exactly once.
      */
     private boolean isSameDocumentFragmentNavigation(WebView v, Uri reqUri) {
+        try {
+            return isSameDocumentFragmentNavigationInner(v, reqUri);
+        } catch (Throwable t) {
+            // Intercept callbacks must never throw (e.g. UnsupportedOperationException
+            // from Uri accessors on opaque URIs on some Android versions): fail
+            // open to normal interception instead of crashing the process.
+            return false;
+        }
+    }
+
+    private boolean isSameDocumentFragmentNavigationInner(WebView v, Uri reqUri) {
         if (v == null || reqUri == null) {
             return false;
         }
@@ -252,14 +263,20 @@ public final class AgyWebViewClient extends WebViewClient {
             return null;
         }
 
-        return assetServer.intercept(
-                context,
-                reqUri,
-                request.getMethod(),
-                port,
-                request.isForMainFrame(),
-                bridge.getBridgeAuthToken(),
-                bridge.getRawInterfaceName());
+        try {
+            return assetServer.intercept(
+                    context,
+                    reqUri,
+                    request.getMethod(),
+                    port,
+                    request.isForMainFrame(),
+                    bridge.getBridgeAuthToken(),
+                    bridge.getRawInterfaceName());
+        } catch (Throwable t) {
+            // Never let an intercept failure crash the process: pass through.
+            Log.w(TAG, "asset intercept failed; passing request through: " + t.getMessage());
+            return null;
+        }
     }
 
     @Override
@@ -281,9 +298,14 @@ public final class AgyWebViewClient extends WebViewClient {
             if (isMain && isSameDocumentFragmentNavigation(v, u)) {
                 return null;
             }
-            return assetServer.intercept(
-                    context, u, "GET", port, isMain,
-                    bridge.getBridgeAuthToken(), bridge.getRawInterfaceName());
+            try {
+                return assetServer.intercept(
+                        context, u, "GET", port, isMain,
+                        bridge.getBridgeAuthToken(), bridge.getRawInterfaceName());
+            } catch (Throwable t) {
+                Log.w(TAG, "asset intercept failed; passing request through: " + t.getMessage());
+                return null;
+            }
         } catch (Exception e) {
             return null;
         }

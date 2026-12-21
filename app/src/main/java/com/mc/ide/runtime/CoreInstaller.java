@@ -38,9 +38,12 @@ public final class CoreInstaller {
         Context ctx = rm.appContext();
         File runtimeDir = rm.getRuntimeDir();
         String expectedHash = getAssetManifestHash(ctx);
-        String runtimeStamp = expectedHash.isEmpty()
-                ? ""
-                : (expectedHash + ":" + com.mc.ide.BuildConfig.VERSION_CODE);
+        // Stamp on the runtime manifest hash only (not VERSION_CODE): a
+        // Java-only upgrade must not force a full core-archive reinstall,
+        // whose failure modes (killed/OOM mid-extract) made launches crash-loop.
+        // The manifest hash already changes whenever runtime assets or the
+        // core archive change (see ManifestVerifier/core_archive_sha256).
+        String runtimeStamp = expectedHash;
         boolean upToDate = isRuntimeUpToDate(rm, runtimeStamp);
 
         if (!upToDate) {

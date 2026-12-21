@@ -355,7 +355,12 @@ def main() -> None:
         json.dumps(
             {
                 "schema": 1,
-                "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                # Deterministic on purpose: the manifest file is hashed at
+                # runtime to decide whether the core archive must be
+                # reinstalled. A changing timestamp would force a full
+                # reinstall on every build even when runtime files are
+                # unchanged, making launches fragile right after an update.
+                "generated_at": "1970-01-01T00:00:00Z",
                 "core_archive_sha256": core_sha,
                 "files": manifest_files,
             },
