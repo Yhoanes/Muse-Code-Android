@@ -320,9 +320,12 @@
 
   // Plan usage pill: Muse subscription usage — used % of the rolling short window (usually
   // 5h) and of the weekly cap — from Helicon's GET /api/plan-usage (the same numbers the
-  // Usage page PlanMeter bars show). Placed immediately left of the telemetry timing pill,
-  // whose label carries the tok/s rate. Muse only reports usage with a model call, so a
-  // slow poll is enough; before the first report the pill shows "--".
+  // Usage page PlanMeter bars show). It lives in the composer footer row below the text
+  // input, immediately left of the tok/s speed readout (falling back to the cost meter,
+  // the context meter, then the send button — those readouts render null until a turn
+  // completes, while the send button is always there). Muse only reports usage with a
+  // model call, so a slow poll is enough; before the first report the pill shows "--".
+  // Tapping the pill, or typing /usage in the composer and sending, opens the detail modal.
   var PLAN_PILL_ID = "mc-plan-pill";
   var planPill = null;
   var planUsage = null;
@@ -374,7 +377,7 @@
         "<span>wk <b style=\"font-weight:600\">--</b></span>";
       planPill.title =
         "Muse plan usage: send a prompt in a thread and the 5-hour and weekly percentages " +
-        "reported by Muse appear here.";
+        "reported by Muse appear here. Tap for details.";
       planPill.style.opacity = "0.7";
       return;
     }
@@ -386,45 +389,83 @@
     planPill.title =
       "Muse plan usage — " + planWindowLabel(w) + " window: " + planPctText(w) + " used (" + planResetText(w) + ")" +
       " · Weekly: " + planPctText(k) + " used (" + planResetText(k) + ")" +
-      (stale ? " · Not updated in over 30 minutes" : "");
+      (stale ? " · Not updated in over 30 minutes" : "") + " Tap for details.";
   }
 
   function buildPlanPill() {
     var el = document.createElement("span");
     el.id = PLAN_PILL_ID;
     el.className = "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-2xs text-subtle tabular-nums";
-    el.style.cursor = "default";
+    el.style.cursor = "pointer";
+    el.addEventListener("click", function () { openUsageModal(); });
     el.setAttribute("aria-label", "Muse plan usage");
     planPill = el;
     renderPlanPill();
     return el;
   }
 
-  function findTimingPill() {
-    var btn = document.querySelector('button[aria-label="Session timing"]');
-    if (btn) return btn;
-    var buttons = document.querySelectorAll("button");
-    for (var i = 0; i < buttons.length; i++) {
-      if (buttons[i].textContent && buttons[i].textContent.indexOf("tok/s") !== -1) return buttons[i];
+  // The footer row is the direct child of the composer box that holds the textarea and
+  // contains no textarea itself; every meter in it is wrapped by its tooltip, so anchors
+  // are climbed to their direct-child-of-row ancestor before inserting.
+  function composerRowOf(el) {
+    var cur = el;
+    while (cur && cur.parentElement) {
+      var p = cur.parentElement;
+      var pHasTextarea = !!(p.querySelector && p.querySelector("textarea"));
+      var curHasTextarea = !!(cur.querySelector && cur.querySelector("textarea"));
+      if (pHasTextarea && !curHasTextarea) return cur;
+      cur = p;
     }
     return null;
+  }
+
+  function rowChildOf(el, row) {
+    var cur = el;
+    while (cur && cur.parentElement && cur.parentElement !== row) cur = cur.parentElement;
+    return cur;
+  }
+
+  function findComposerAnchor() {
+    var sendBtn =
+      document.querySelector('button[aria-label="Send message"]') ||
+      document.querySelector('button[aria-label="Queue message"]') ||
+      document.querySelector('button[aria-label="Steer turn"]') ||
+      document.querySelector('button[aria-label="Run command"]') ||
+      document.querySelector('button[aria-label="Stop the turn"]');
+    if (!sendBtn) return null;
+    var row = composerRowOf(sendBtn);
+    if (!row || !row.parentElement) return null;
+    var box = row.parentElement;
+    var spans = box.querySelectorAll("span");
+    for (var i = 0; i < spans.length; i++) {
+      var t = spans[i].textContent || "";
+      if (t.length < 24 && t.indexOf("tok/s") !== -1) return rowChildOf(spans[i], row);
+    }
+    var cost = box.querySelector('button[aria-label^="Thread cost"]');
+    if (cost) return rowChildOf(cost, row);
+    var ctx = box.querySelector('button[aria-label^="Context window"]');
+    if (ctx) return rowChildOf(ctx, row);
+    return rowChildOf(sendBtn, row);
   }
 
   function ensurePlanPill() {
     var now = Date.now();
     if (now - planLastEnsure < 700) return;
     planLastEnsure = now;
-    var btn = findTimingPill();
-    if (!btn || !btn.parentNode) return;
+    var anchor = findComposerAnchor();
+    if (!anchor || !anchor.parentNode) return;
     if (!planPill) buildPlanPill();
-    if (planPill.parentNode !== btn.parentNode || planPill.nextSibling !== btn) {
-      btn.parentNode.insertBefore(planPill, btn);
+    if (planPill.parentNode !== anchor.parentNode || planPill.nextSibling !== anchor) {
+      anchor.parentNode.insertBefore(planPill, anchor);
     }
     if (!planUsage) fetchPlanUsage();
   }
 
-  function fetchPlanUsage() {
-    if (planBusy) return;
+  function fetchPlanUsage(onDone) {
+    if (planBusy) {
+      if (onDone) setTimeout(function () { fetchPlanUsage(onDone); }, 300);
+      return;
+    }
     planBusy = true;
     fetch("/api/plan-usage", { cache: "no-store" })
       .then(function (res) { return res.ok ? res.json() : null; })
@@ -434,11 +475,164 @@
           planUsage = j.usage;
           renderPlanPill();
         }
+        if (onDone) onDone();
       })
-      .catch(function () { planBusy = false; });
+      .catch(function () {
+        planBusy = false;
+        if (onDone) onDone();
+      });
+  }
+
+  function planAgeText(observedAtMs) {
+    if (!observedAtMs) return "";
+    var secs = Math.max(0, Math.floor((Date.now() - observedAtMs) / 1000));
+    if (secs < 60) return "just now";
+    var mins = Math.floor(secs / 60);
+    if (mins < 60) return mins + "m ago";
+    var hours = Math.floor(mins / 60);
+    if (hours < 48) return hours + "h ago";
+    return Math.floor(hours / 24) + "d ago";
+  }
+
+  function usageBarColor(pct) {
+    if (pct >= 90) return "#dc2626";
+    if (pct >= 70) return "#d97706";
+    return "var(--accent,#3b82f6)";
+  }
+
+  function usageRowHtml(label, win) {
+    var pct = Math.max(0, Math.min(100, Math.round(win.usedPercent || 0)));
+    var color = usageBarColor(pct);
+    var textColor = pct >= 70 ? color : "var(--fg,#f3f4f6)";
+    return (
+      '<div style="margin-bottom:16px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:baseline;font-size:13px;">' +
+      '<span style="color:var(--fg-muted,#9ca3af);">' + label + "</span>" +
+      '<span style="color:' + textColor + ';font-weight:600;">' + planPctText(win) + " used</span>" +
+      "</div>" +
+      '<div style="height:6px;border-radius:3px;background:rgba(127,127,127,.25);margin-top:6px;overflow:hidden;">' +
+      '<div style="height:100%;width:' + pct + "%;background:" + color + ';transition:width .3s;"></div>' +
+      "</div>" +
+      '<div style="font-size:11px;color:var(--fg-subtle,#6b7280);margin-top:4px;">' + planResetText(win) + "</div>" +
+      "</div>"
+    );
+  }
+
+  function renderUsageModalBody() {
+    var body = document.getElementById("mc-usage-body");
+    if (!body) return;
+    if (!planUsage || !planUsage.window || !planUsage.weekly) {
+      body.innerHTML =
+        '<p style="font-size:13px;color:var(--fg-muted,#9ca3af);line-height:1.5;">' +
+        "No usage reported yet. Muse reports your plan usage with each model call — " +
+        "send a prompt in any thread and the 5-hour and weekly percentages appear here.</p>";
+      return;
+    }
+    var w = planUsage.window;
+    var k = planUsage.weekly;
+    var age = planAgeText(planUsage.observedAtMs);
+    body.innerHTML =
+      usageRowHtml(planWindowLabel(w) + " window", w) +
+      usageRowHtml("Weekly", k) +
+      '<p style="font-size:11px;color:var(--fg-subtle,#6b7280);line-height:1.5;">' +
+      "Reported by Muse" + (age ? " " + age : "") + ". These numbers only move when a model call " +
+      "reports them; work done in a terminal counts against the plan without showing up here.</p>";
+  }
+
+  function openUsageModal() {
+    var bg = makeBackdrop("mc-usage-modal");
+    var card = document.createElement("div");
+    card.style.cssText =
+      "width:min(420px,100%);background:var(--bg-raised,#18191d);color:var(--fg,#f3f4f6);" +
+      "border:1px solid var(--border-strong,rgba(255,255,255,.16));border-radius:16px;padding:20px;" +
+      "box-shadow:0 20px 50px rgba(0,0,0,.5);font-family:var(--font-sans,system-ui,sans-serif);";
+    var tier = "";
+    if (
+      planUsage &&
+      typeof planUsage.tier === "string" &&
+      /^[a-z][a-z0-9_ -]{0,31}$/i.test(planUsage.tier)
+    ) {
+      tier =
+        '<span style="font-size:11px;font-weight:600;color:var(--fg-muted,#9ca3af);' +
+        'background:var(--bg-active,rgba(127,127,127,.18));border-radius:6px;padding:2px 7px;margin-left:8px;">' +
+        planUsage.tier +
+        "</span>";
+    }
+    card.innerHTML =
+      '<div style="display:flex;align-items:center;margin-bottom:14px;">' +
+      '<h3 style="margin:0;font-size:16px;font-weight:600;">Plan usage</h3>' + tier +
+      "</div>" +
+      '<div id="mc-usage-body"></div>' +
+      '<div style="display:flex;justify-content:flex-end;">' +
+      '<button id="mc-usage-close" type="button" style="height:34px;padding:0 14px;border-radius:8px;' +
+      'border:none;background:transparent;color:var(--fg-muted,#9ca3af);font-size:13px;cursor:pointer;">Close</button>' +
+      "</div>";
+    bg.appendChild(card);
+    card.querySelector("#mc-usage-close").onclick = function () { removeModal("mc-usage-modal"); };
+    renderUsageModalBody();
+    fetchPlanUsage(renderUsageModalBody);
+  }
+
+  function isUsageCommand(text) {
+    return !!text && /^\s*\/usage(?:\s|$)/i.test(text);
+  }
+
+  function clearComposerText(ta) {
+    try {
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+      setter.call(ta, "");
+    } catch (_) {
+      ta.value = "";
+    }
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function findUsageTextarea() {
+    var tas = document.querySelectorAll("textarea");
+    for (var i = 0; i < tas.length; i++) {
+      if (isUsageCommand(tas[i].value)) return tas[i];
+    }
+    return null;
+  }
+
+  function consumeUsageCommand(ta) {
+    if (ta) clearComposerText(ta);
+    openUsageModal();
+  }
+
+  // /usage is not one of Helicon's built-in slash actions, so it is handled here: the
+  // capture-phase listeners run before the composer's own handlers, swallow the submit,
+  // and open the plan usage modal instead of sending "/usage" to the model. The menu's
+  // unknown-command row click is intercepted the same way.
+  function initUsageCommand() {
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+      var t = e.target;
+      if (t && t.tagName === "TEXTAREA" && isUsageCommand(t.value)) {
+        e.preventDefault();
+        e.stopPropagation();
+        consumeUsageCommand(t);
+      }
+    }, true);
+    document.addEventListener("click", function (e) {
+      var el = e.target;
+      if (!el || typeof el.closest !== "function") return;
+      var btn = el.closest("button");
+      var label = btn ? btn.getAttribute("aria-label") || "" : "";
+      var isSend = /^(Send message|Queue message|Steer turn|Run command)$/.test(label);
+      var opt = el.closest('[role="option"]');
+      if (!isSend && !opt) return;
+      var ta = findUsageTextarea();
+      if (ta) {
+        e.preventDefault();
+        e.stopPropagation();
+        consumeUsageCommand(ta);
+      }
+    }, true);
   }
 
   function initPlanPill() {
+    initUsageCommand();
     var obs = new MutationObserver(function () { ensurePlanPill(); });
     obs.observe(document.documentElement, { childList: true, subtree: true });
     setInterval(ensurePlanPill, 3000);
