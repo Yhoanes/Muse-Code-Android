@@ -317,4 +317,140 @@
     notifyReady();
     setTimeout(notifyReady, 250);
   }
+
+  // Plan usage pill: Muse subscription usage — used % of the rolling short window (usually
+  // 5h) and of the weekly cap — from Helicon's GET /api/plan-usage (the same numbers the
+  // Usage page PlanMeter bars show). Placed immediately left of the telemetry timing pill,
+  // whose label carries the tok/s rate. Muse only reports usage with a model call, so a
+  // slow poll is enough; before the first report the pill shows "--".
+  var PLAN_PILL_ID = "mc-plan-pill";
+  var planPill = null;
+  var planUsage = null;
+  var planBusy = false;
+  var planLastEnsure = 0;
+
+  function planToneColor(pct) {
+    if (pct >= 90) return "#dc2626";
+    if (pct >= 70) return "#d97706";
+    return "";
+  }
+
+  function planPctText(win) {
+    var pct = Math.max(0, Math.min(100, Math.round(win.usedPercent || 0)));
+    if (pct === 0 && win.resetsAtMs > Date.now()) return "<1%";
+    return pct + "%";
+  }
+
+  function planWindowLabel(win) {
+    var m = win.windowDurationMins;
+    if (!m) return "win";
+    if (m === 300) return "5h";
+    if (m % 60 === 0) return (m / 60) + "h";
+    return m + "m";
+  }
+
+  function planResetText(win) {
+    var left = win.resetsAtMs - Date.now();
+    if (!(left > 0)) return "reset";
+    var mins = Math.round(left / 60000);
+    if (mins < 60) return "resets in " + mins + "m";
+    var hours = Math.floor(mins / 60);
+    if (hours < 48) return "resets in " + hours + "h " + (mins % 60) + "m";
+    return "resets in " + Math.floor(hours / 24) + "d " + (hours % 24) + "h";
+  }
+
+  function planSeg(label, win) {
+    var pct = Math.max(0, Math.min(100, Math.round(win.usedPercent || 0)));
+    var color = planToneColor(pct);
+    return "<span>" + label + " <b style=\"font-weight:600" + (color ? ";color:" + color : "") + "\">" + planPctText(win) + "</b></span>";
+  }
+
+  function renderPlanPill() {
+    if (!planPill) return;
+    if (!planUsage || !planUsage.window || !planUsage.weekly) {
+      planPill.innerHTML =
+        "<span>5h <b style=\"font-weight:600\">--</b></span>" +
+        "<span aria-hidden=\"true\">·</span>" +
+        "<span>wk <b style=\"font-weight:600\">--</b></span>";
+      planPill.title =
+        "Muse plan usage: send a prompt in a thread and the 5-hour and weekly percentages " +
+        "reported by Muse appear here.";
+      planPill.style.opacity = "0.7";
+      return;
+    }
+    var w = planUsage.window;
+    var k = planUsage.weekly;
+    planPill.innerHTML = planSeg(planWindowLabel(w), w) + "<span aria-hidden=\"true\">·</span>" + planSeg("wk", k);
+    var stale = !!planUsage.observedAtMs && Date.now() - planUsage.observedAtMs > 30 * 60 * 1000;
+    planPill.style.opacity = stale ? "0.6" : "";
+    planPill.title =
+      "Muse plan usage — " + planWindowLabel(w) + " window: " + planPctText(w) + " used (" + planResetText(w) + ")" +
+      " · Weekly: " + planPctText(k) + " used (" + planResetText(k) + ")" +
+      (stale ? " · Not updated in over 30 minutes" : "");
+  }
+
+  function buildPlanPill() {
+    var el = document.createElement("span");
+    el.id = PLAN_PILL_ID;
+    el.className = "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-2xs text-subtle tabular-nums";
+    el.style.cursor = "default";
+    el.setAttribute("aria-label", "Muse plan usage");
+    planPill = el;
+    renderPlanPill();
+    return el;
+  }
+
+  function findTimingPill() {
+    var btn = document.querySelector('button[aria-label="Session timing"]');
+    if (btn) return btn;
+    var buttons = document.querySelectorAll("button");
+    for (var i = 0; i < buttons.length; i++) {
+      if (buttons[i].textContent && buttons[i].textContent.indexOf("tok/s") !== -1) return buttons[i];
+    }
+    return null;
+  }
+
+  function ensurePlanPill() {
+    var now = Date.now();
+    if (now - planLastEnsure < 700) return;
+    planLastEnsure = now;
+    var btn = findTimingPill();
+    if (!btn || !btn.parentNode) return;
+    if (!planPill) buildPlanPill();
+    if (planPill.parentNode !== btn.parentNode || planPill.nextSibling !== btn) {
+      btn.parentNode.insertBefore(planPill, btn);
+    }
+    if (!planUsage) fetchPlanUsage();
+  }
+
+  function fetchPlanUsage() {
+    if (planBusy) return;
+    planBusy = true;
+    fetch("/api/plan-usage", { cache: "no-store" })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (j) {
+        planBusy = false;
+        if (j && j.usage) {
+          planUsage = j.usage;
+          renderPlanPill();
+        }
+      })
+      .catch(function () { planBusy = false; });
+  }
+
+  function initPlanPill() {
+    var obs = new MutationObserver(function () { ensurePlanPill(); });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+    setInterval(ensurePlanPill, 3000);
+    setInterval(fetchPlanUsage, 60000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) fetchPlanUsage();
+    });
+    fetchPlanUsage();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initPlanPill);
+  } else {
+    initPlanPill();
+  }
 })();
