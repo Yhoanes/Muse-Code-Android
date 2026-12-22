@@ -8,7 +8,7 @@ Usage:
     python build.py --dev      # Side-by-side dev build (com.mc.dev, port 45278)
 """
 import argparse
-import compression.zstd as zstd
+import contextlib
 import hashlib
 import io
 import json
@@ -22,6 +22,42 @@ import zipfile
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent
+
+try:
+    import compression.zstd as _zstd_stdlib
+except ImportError:  # Python < 3.14
+    _zstd_stdlib = None
+    import zstandard as _zstd_pkg
+
+
+@contextlib.contextmanager
+def _zstd_open_read(raw):
+    if _zstd_stdlib is not None:
+        with _zstd_stdlib.open(raw, "rb") as f:
+            yield f
+    else:
+        with contextlib.closing(_zstd_pkg.ZstdDecompressor().stream_reader(raw)) as f:
+            yield f
+
+
+@contextlib.contextmanager
+def _zstd_open_write(raw, level: int = 12, workers: int | None = None):
+    if workers is None:
+        workers = max(1, os.cpu_count() or 4)
+    if _zstd_stdlib is not None:
+        with _zstd_stdlib.open(
+            raw,
+            "wb",
+            options={
+                _zstd_stdlib.CompressionParameter.compression_level: level,
+                _zstd_stdlib.CompressionParameter.nb_workers: workers,
+            },
+        ) as f:
+            yield f
+    else:
+        compressor = _zstd_pkg.ZstdCompressor(level=level, threads=workers)
+        with contextlib.closing(compressor.stream_writer(raw)) as f:
+            yield f
 
 
 def log(msg: str) -> None:
@@ -118,7 +154,7 @@ def verify_zstd_archive(path: Path, required_members: list[str] | None = None) -
     seen: set[str] = set()
     try:
         with open(path, "rb") as fin:
-            with zstd.open(fin, "rb") as zin:
+            with _zstd_open_read(fin) as zin:
                 with tarfile.open(fileobj=zin, mode="r|") as tf:
                     for m in tf:
                         seen.add(m.name.lstrip("./"))
@@ -135,14 +171,7 @@ def rewrite_tar_zst_prefix(src: Path, dst: Path, old_pkg: str, new_pkg: str) -> 
     new_b = new_pkg.encode("ascii")
     assert len(old_b) == len(new_b) == 10
     with open(src, "rb") as fin, open(dst, "wb") as fout:
-        with zstd.open(fin, "rb") as zin, zstd.open(
-            fout,
-            "wb",
-            options={
-                zstd.CompressionParameter.compression_level: 12,
-                zstd.CompressionParameter.nb_workers: max(1, os.cpu_count() or 4),
-            },
-        ) as zout:
+        with _zstd_open_read(fin) as zin, _zstd_open_write(fout, level=12) as zout:
             with tarfile.open(fileobj=zin, mode="r|") as tin, tarfile.open(
                 fileobj=zout, mode="w", format=tarfile.PAX_FORMAT
             ) as tout:
@@ -323,7 +352,8 @@ def main() -> None:
         json.dumps(
             {
                 "schema": 1,
-                "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                # Deterministic timestamp so manifest hash only changes when runtime files change.
+                "generated_at": "1970-01-01T00:00:00Z",
                 "core_archive_sha256": core_sha,
                 "files": manifest_files,
             },

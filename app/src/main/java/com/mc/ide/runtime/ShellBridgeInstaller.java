@@ -39,7 +39,14 @@ public final class ShellBridgeInstaller {
     };
 
     private static final String BRIDGE_MARKER = ".zc-bridges";
-    private static final int BRIDGE_FORMAT = 16;
+    private static final int BRIDGE_FORMAT = 17;
+    private static final java.util.concurrent.atomic.AtomicLong TMP_SEQ =
+            new java.util.concurrent.atomic.AtomicLong(0);
+
+    private static File uniqueTempSibling(File target, String suffix) {
+        return new File(target.getParentFile(), "." + target.getName() + "."
+                + android.os.Process.myPid() + "." + TMP_SEQ.incrementAndGet() + suffix);
+    }
 
     private ShellBridgeInstaller() {
     }
@@ -515,7 +522,7 @@ public final class ShellBridgeInstaller {
             }
             if (!modified) return;
 
-            File tmp = new File(file.getParentFile(), file.getName() + ".cctmp");
+            File tmp = uniqueTempSibling(file, ".mctmp");
             try (OutputStream out = new FileOutputStream(tmp)) {
                 out.write(data);
             }
@@ -525,9 +532,19 @@ public final class ShellBridgeInstaller {
                 android.system.Os.chmod(tmp.getAbsolutePath(), 0755);
             } catch (Throwable ignored) {
             }
-            if (!tmp.renameTo(file)) {
+            boolean swapped = tmp.renameTo(file);
+            if (!swapped) {
+                try {
+                    android.system.Os.rename(tmp.getAbsolutePath(), file.getAbsolutePath());
+                    swapped = true;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!swapped) {
                 file.delete();
-                tmp.renameTo(file);
+                if (!tmp.renameTo(file)) {
+                    tmp.delete();
+                }
             }
         } catch (Throwable t) {
             Log.w(TAG, "patchTermuxBinaryPrefixInPlace notice for " + file.getName() + ": " + t.getMessage());
@@ -599,17 +616,23 @@ public final class ShellBridgeInstaller {
                 boxBin = new File(prefix, "bin/agy-box");
             }
             if (boxBin.isFile()) {
+                File tmpLink = uniqueTempSibling(bridge, ".mclinktmp");
+                tmpLink.delete();
                 try {
-                    android.system.Os.lstat(bridge.getAbsolutePath());
-                    bridge.delete();
-                } catch (Throwable ignored) {
-                }
-                try {
-                    android.system.Os.symlink(boxBin.getAbsolutePath(), bridge.getAbsolutePath());
-                    return;
+                    android.system.Os.symlink(boxBin.getAbsolutePath(), tmpLink.getAbsolutePath());
+                    try {
+                        android.system.Os.rename(tmpLink.getAbsolutePath(), bridge.getAbsolutePath());
+                        return;
+                    } catch (Throwable renameErr) {
+                        bridge.delete();
+                        if (tmpLink.renameTo(bridge)) {
+                            return;
+                        }
+                    }
                 } catch (Throwable t) {
                     Log.w(TAG, "mc-box symlink fallback for " + target + ": " + t.getMessage());
                 }
+                tmpLink.delete();
             }
         }
         String p = ShellQuote.quote(prefix.getAbsolutePath());
@@ -676,20 +699,40 @@ public final class ShellBridgeInstaller {
     }
 
     private static void writeTextMode(File target, String content, int octalMode) {
-        try {
-            android.system.Os.lstat(target.getAbsolutePath());
-            target.delete();
-        } catch (Throwable ignored) {
+        atomicWrite(target, content.getBytes(Charset.forName("UTF-8")), octalMode);
+    }
+
+    private static boolean atomicWrite(File target, byte[] data, int octalMode) {
+        File parent = target.getParentFile();
+        if (parent == null) {
+            return false;
         }
-        try (OutputStream out = new FileOutputStream(target)) {
-            out.write(content.getBytes(Charset.forName("UTF-8")));
+        File tmp = uniqueTempSibling(target, ".mctmp");
+        try {
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                out.write(data);
+            }
+            tmp.setReadable(true, false);
+            tmp.setExecutable(true, false);
+            try {
+                android.system.Os.chmod(tmp.getAbsolutePath(), octalMode);
+            } catch (Throwable ignored) {
+            }
+            try {
+                android.system.Os.rename(tmp.getAbsolutePath(), target.getAbsolutePath());
+                return true;
+            } catch (Throwable renameErr) {
+                target.delete();
+                boolean ok = tmp.renameTo(target);
+                if (!ok) {
+                    tmp.delete();
+                }
+                return ok;
+            }
         } catch (IOException e) {
+            tmp.delete();
             Log.w(TAG, "cannot write " + target + ": " + e.getMessage());
-            return;
-        }
-        try {
-            android.system.Os.chmod(target.getAbsolutePath(), octalMode);
-        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -742,22 +785,8 @@ public final class ShellBridgeInstaller {
     }
 
     private static void writeScript(File bridge, String script) {
-        try {
-            android.system.Os.lstat(bridge.getAbsolutePath());
-            bridge.delete();
-        } catch (Throwable ignored) {
-        }
-        try (OutputStream out = new FileOutputStream(bridge)) {
-            out.write(script.getBytes(Charset.forName("UTF-8")));
-        } catch (IOException e) {
-            Log.w(TAG, "cannot write bridge " + bridge + ": " + e.getMessage());
-            return;
-        }
-        bridge.setReadable(true, false);
-        bridge.setExecutable(true, false);
-        try {
-            android.system.Os.chmod(bridge.getAbsolutePath(), 0755);
-        } catch (Throwable ignored) {
+        if (!atomicWrite(bridge, script.getBytes(Charset.forName("UTF-8")), 0755)) {
+            Log.w(TAG, "cannot write bridge " + bridge);
         }
     }
 }

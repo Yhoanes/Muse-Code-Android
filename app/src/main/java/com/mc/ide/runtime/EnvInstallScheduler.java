@@ -39,6 +39,7 @@ public final class EnvInstallScheduler {
                     started.set(false);
                     Log.e(TAG, "env install failed; core continues without bionic tools: "
                             + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), e);
+                    com.mc.ide.core.CrashReporter.reportNonFatal(rm.appContext(), "EnvInstallScheduler", e);
                 }
             }
         }, "EnvInstallThread");

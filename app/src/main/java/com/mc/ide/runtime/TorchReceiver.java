@@ -17,6 +17,9 @@ public class TorchReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (context != null) {
+            com.mc.ide.core.CrashReporter.install(context);
+        }
         if (intent == null || intent.getAction() == null) {
             return;
         }

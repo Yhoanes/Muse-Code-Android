@@ -58,6 +58,18 @@ public final class LogExporter {
         sb.append("Supported ABIs: ").append(Arrays.toString(Build.SUPPORTED_ABIS)).append("\n");
         sb.append("Last Error: ").append(CoreRuntimeState.lastError != null ? CoreRuntimeState.lastError : "none").append("\n");
         sb.append("Server URL: ").append(CoreRuntimeState.serverUrl != null ? CoreRuntimeState.serverUrl : "none").append("\n");
+        sb.append("External crash logs (auto-written): Download/Muse_Code/crash-*.txt, "
+                + "Download/Muse_Code/errors.txt, Download/Muse_Code/app.log.txt (START/READY markers)\n");
+        sb.append("\n=== Java Crash Log (files/logs/crash.log) ===\n");
+        if (context == null) {
+            sb.append("(context is null; cannot locate crash log)\n");
+        } else {
+            String crashTail = com.mc.ide.core.CrashReporter.readCrashLogTail(
+                    context.getFilesDir(), 128 * 1024);
+            sb.append(crashTail.isEmpty()
+                    ? "(logs/crash.log is empty or does not exist — no Java crash recorded)\n"
+                    : crashTail);
+        }
         sb.append("\n=== Core Log (files/logs/core.log) ===\n");
 
         if (context == null) {
@@ -119,9 +131,12 @@ public final class LogExporter {
             String report = collectDiagnostics(context);
             File savedFile = null;
 
-            File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+            String fileName = "muse-logs-" + stamp + ".txt";
+            File downloadsDir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), com.mc.ide.core.CrashReporter.EXTERNAL_DIR_NAME);
             if (downloadsDir != null && (downloadsDir.exists() || downloadsDir.mkdirs())) {
-                File target = new File(downloadsDir, "muse-core.log");
+                File target = new File(downloadsDir, fileName);
                 try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(target), UTF8)) {
                     writer.write(report);
                     savedFile = target;
@@ -130,11 +145,14 @@ public final class LogExporter {
             }
 
             if (savedFile == null) {
-                File direct = new File("/storage/emulated/0/Download/muse-core.log");
-                try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(direct), UTF8)) {
-                    writer.write(report);
-                    savedFile = direct;
-                } catch (Exception ignored) {
+                File directDir = new File("/storage/emulated/0/Download", com.mc.ide.core.CrashReporter.EXTERNAL_DIR_NAME);
+                if (directDir.exists() || directDir.mkdirs()) {
+                    File direct = new File(directDir, fileName);
+                    try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(direct), UTF8)) {
+                        writer.write(report);
+                        savedFile = direct;
+                    } catch (Exception ignored) {
+                    }
                 }
             }
 

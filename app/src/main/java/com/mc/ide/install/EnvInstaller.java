@@ -77,8 +77,9 @@ public final class EnvInstaller {
                 applyPrefixAndPermissions(ctx, prefix);
                 writeMarker(prefix, versionStamp);
                 return true;
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 Log.w(TAG, "best-effort pkg/overlay refresh skipped: " + e.getMessage());
+                com.mc.ide.core.CrashReporter.reportNonFatal(ctx, "EnvInstaller.refresh", e);
                 return false;
             }
         }

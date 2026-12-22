@@ -48,6 +48,8 @@ public final class EngineBridge {
     private static final long MAX_EXTRACTED_TOTAL_BYTES = 600L * 1024L * 1024L;
     private static final int MAX_ZIP_ENTRIES = 5000;
     private static final int MAX_HOOK_OUTPUT_BYTES = 32768;
+    // Package-install hooks (e.g. `pkg update && pkg install git gh`) often exceed 20s on slow mirrors.
+    private static final int HOOK_TIMEOUT_SECONDS = 240;
 
     private final RuntimeManager runtime;
     private volatile String cachedRemoteCatalogJson = null;
@@ -557,12 +559,14 @@ public final class EngineBridge {
             out.put("updatedCount", updatedNames.length());
             out.put("updated", updatedNames);
             return out.toString();
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            com.mc.ide.core.CrashReporter.reportNonFatal(
+                    runtime.appContext(), "EngineBridge.syncCatalogAndAutoUpdatePlugins", e);
             try {
                 out.put("ok", false);
                 out.put("error", String.valueOf(e.getMessage()));
                 out.put("updatedCount", 0);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             return out.toString();
         } finally {
@@ -822,28 +826,33 @@ public final class EngineBridge {
             res.put("skills", hookRes.optJSONArray("skills"));
             res.put("reloaded", reloadEngineConfigBool());
             return res.toString();
-        } catch (Exception e) {
-            tmpZip.delete();
-            deleteRecursive(stagingDir);
-            if (swappedTarget) {
-                deleteRecursive(targetDir);
-                if (hadPreviousInstall && backupDir.exists()) {
-                    if (!backupDir.renameTo(targetDir)) {
-                        try {
-                            copyRecursive(backupDir, targetDir);
-                        } catch (Exception ignored) {
+        } catch (Throwable e) {
+            com.mc.ide.core.CrashReporter.reportNonFatal(
+                    runtime.appContext(), "EngineBridge.installMarketplacePlugin", e);
+            try {
+                tmpZip.delete();
+                deleteRecursive(stagingDir);
+                if (swappedTarget) {
+                    deleteRecursive(targetDir);
+                    if (hadPreviousInstall && backupDir.exists()) {
+                        if (!backupDir.renameTo(targetDir)) {
+                            try {
+                                copyRecursive(backupDir, targetDir);
+                            } catch (Throwable ignored) {
+                            }
+                            deleteRecursive(backupDir);
                         }
-                        deleteRecursive(backupDir);
+                        mirrorCompatPluginPath(safeName, targetDir);
+                    } else {
+                        deleteRecursive(new File(new File(runtime.getGeminiDir(), "config/plugins"), safeName));
                     }
-                    mirrorCompatPluginPath(safeName, targetDir);
-                } else {
-                    deleteRecursive(new File(new File(runtime.getGeminiDir(), "config/plugins"), safeName));
                 }
+            } catch (Throwable ignored) {
             }
             try {
                 res.put("ok", false);
                 res.put("error", String.valueOf(e.getMessage()));
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             return res.toString();
         }
@@ -990,6 +999,111 @@ public final class EngineBridge {
         }
     }
 
+    private static String hookOutputTail(java.io.ByteArrayOutputStream tailBuf) {
+        synchronized (tailBuf) {
+            byte[] rawTail = tailBuf.toByteArray();
+            int start = Math.max(0, rawTail.length - 512);
+            return new String(rawTail, start, rawTail.length - start, StandardCharsets.UTF_8).trim();
+        }
+    }
+
+    /**
+     * Kills a timed-out hook and all of its descendant processes on Android (API 28+).
+     * Avoids java.lang.ProcessHandle / Process.descendants(), which are unsupported on Android.
+     */
+    private static void killHookProcessTree(File pidFile, Process rootProc) {
+        int myPid = android.os.Process.myPid();
+        int rootPid = readPidFile(pidFile);
+        if (rootPid > 1 && rootPid != myPid) {
+            java.util.List<Integer> descendants = collectDescendantPids(rootPid, myPid);
+            for (int i = descendants.size() - 1; i >= 0; i--) {
+                try {
+                    android.os.Process.sendSignal(descendants.get(i), 9);
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                android.os.Process.sendSignal(rootPid, 9);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            rootProc.destroyForcibly();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static int readPidFile(File pidFile) {
+        if (pidFile == null || !pidFile.isFile()) {
+            return -1;
+        }
+        try {
+            byte[] raw = java.nio.file.Files.readAllBytes(pidFile.toPath());
+            String txt = new String(raw, StandardCharsets.US_ASCII).trim();
+            return Integer.parseInt(txt);
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private static java.util.List<Integer> collectDescendantPids(int rootPid, int selfPid) {
+        java.util.Map<Integer, java.util.List<Integer>> childrenByParent = new java.util.HashMap<>();
+        File procDir = new File("/proc");
+        File[] entries = procDir.listFiles();
+        if (entries != null) {
+            for (File entry : entries) {
+                String name = entry.getName();
+                if (name.isEmpty() || !Character.isDigit(name.charAt(0))) {
+                    continue;
+                }
+                int pid;
+                try {
+                    pid = Integer.parseInt(name);
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                if (pid <= 1 || pid == selfPid) {
+                    continue;
+                }
+                File stat = new File(entry, "stat");
+                try {
+                    byte[] raw = java.nio.file.Files.readAllBytes(stat.toPath());
+                    String line = new String(raw, StandardCharsets.US_ASCII);
+                    int rp = line.lastIndexOf(')');
+                    if (rp < 0 || rp + 2 >= line.length()) {
+                        continue;
+                    }
+                    String[] parts = line.substring(rp + 2).trim().split("\\s+");
+                    if (parts.length < 2) {
+                        continue;
+                    }
+                    int ppid = Integer.parseInt(parts[1]);
+                    childrenByParent.computeIfAbsent(ppid, k -> new java.util.ArrayList<>()).add(pid);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        java.util.List<Integer> order = new java.util.ArrayList<>();
+        java.util.Set<Integer> seen = new java.util.HashSet<>();
+        java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
+        seen.add(rootPid);
+        queue.add(rootPid);
+        while (!queue.isEmpty()) {
+            int cur = queue.removeFirst();
+            java.util.List<Integer> kids = childrenByParent.get(cur);
+            if (kids == null) {
+                continue;
+            }
+            for (int kid : kids) {
+                if (seen.add(kid)) {
+                    order.add(kid);
+                    queue.addLast(kid);
+                }
+            }
+        }
+        return order;
+    }
+
     private JSONObject runPostInstallAndWireMuse(String safeName, File targetDir, String version, String sha256)
             throws Exception {
         File filesDir = runtime.appContext().getFilesDir();
@@ -1008,13 +1122,20 @@ public final class EngineBridge {
             File bashBin = new File(prefixBin, "bash");
             String shell = bashBin.isFile() ? bashBin.getAbsolutePath() : "/system/bin/sh";
 
-            ProcessBuilder pb = new ProcessBuilder(shell, installHook.getAbsolutePath());
+            File tmpDir = new File(prefixDir, "tmp");
+            if (!tmpDir.isDirectory()) {
+                tmpDir.mkdirs();
+            }
+            File pidFile = File.createTempFile("mc-hook-", ".pid", tmpDir);
+            ProcessBuilder pb = new ProcessBuilder(
+                    "/system/bin/sh", "-c", "echo $$ > \"$1\"; shift; exec \"$@\"",
+                    "_", pidFile.getAbsolutePath(), shell, installHook.getAbsolutePath());
             pb.directory(targetDir);
             pb.redirectErrorStream(true);
             Map<String, String> env = pb.environment();
             env.put("HOME", homePath);
             env.put("PREFIX", prefixDir.getAbsolutePath());
-            env.put("TMPDIR", new File(prefixDir, "tmp").getAbsolutePath());
+            env.put("TMPDIR", tmpDir.getAbsolutePath());
             env.put("MUSE_HOME", runtime.getDshDir().getAbsolutePath());
             env.put("PLUGIN_ROOT", targetDir.getAbsolutePath());
             env.put("CLAUDE_PLUGIN_ROOT", targetDir.getAbsolutePath());
@@ -1031,58 +1152,59 @@ public final class EngineBridge {
             }
             Process p = pb.start();
             try {
-                p.getOutputStream().close();
-            } catch (Exception ignored) {
-            }
-            final InputStream pis = p.getInputStream();
-            final java.io.ByteArrayOutputStream tailBuf = new java.io.ByteArrayOutputStream(4096);
-            Thread drainer = new Thread(() -> {
-                byte[] chunk = new byte[4096];
                 try {
-                    int n;
-                    while ((n = pis.read(chunk)) != -1) {
-                        synchronized (tailBuf) {
-                            tailBuf.write(chunk, 0, n);
-                            if (tailBuf.size() > MAX_HOOK_OUTPUT_BYTES * 2) {
-                                byte[] cur = tailBuf.toByteArray();
-                                tailBuf.reset();
-                                tailBuf.write(cur, cur.length - MAX_HOOK_OUTPUT_BYTES, MAX_HOOK_OUTPUT_BYTES);
+                    p.getOutputStream().close();
+                } catch (Exception ignored) {
+                }
+                final InputStream pis = p.getInputStream();
+                final java.io.ByteArrayOutputStream tailBuf = new java.io.ByteArrayOutputStream(4096);
+                Thread drainer = new Thread(() -> {
+                    byte[] chunk = new byte[4096];
+                    try {
+                        int n;
+                        while ((n = pis.read(chunk)) != -1) {
+                            synchronized (tailBuf) {
+                                tailBuf.write(chunk, 0, n);
+                                if (tailBuf.size() > MAX_HOOK_OUTPUT_BYTES * 2) {
+                                    byte[] cur = tailBuf.toByteArray();
+                                    tailBuf.reset();
+                                    tailBuf.write(cur, cur.length - MAX_HOOK_OUTPUT_BYTES, MAX_HOOK_OUTPUT_BYTES);
+                                }
                             }
                         }
+                    } catch (Exception ignored) {
+                    } finally {
+                        try {
+                            pis.close();
+                        } catch (Exception ignored) {
+                        }
                     }
-                } catch (Exception ignored) {
-                } finally {
+                }, "CcPluginHookDrain");
+                drainer.setDaemon(true);
+                drainer.start();
+
+                boolean finished = p.waitFor(HOOK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                if (finished) {
+                    hookExit = p.exitValue();
+                    drainer.join(2000);
+                } else {
+                    killHookProcessTree(pidFile, p);
                     try {
                         pis.close();
                     } catch (Exception ignored) {
                     }
+                    drainer.join(1500);
+                    String tail = hookOutputTail(tailBuf);
+                    throw new IllegalStateException("Plugin post-install timed out after "
+                            + HOOK_TIMEOUT_SECONDS + "s" + (tail.isEmpty() ? "" : ": " + tail));
                 }
-            }, "CcPluginHookDrain");
-            drainer.setDaemon(true);
-            drainer.start();
-
-            boolean finished = p.waitFor(20, TimeUnit.SECONDS);
-            if (finished) {
-                hookExit = p.exitValue();
-                drainer.join(2000);
-            } else {
-                p.destroyForcibly();
-                try {
-                    pis.close();
-                } catch (Exception ignored) {
+                if (hookExit != 0) {
+                    String tail = hookOutputTail(tailBuf);
+                    throw new IllegalStateException("Plugin post-install failed (exit " + hookExit + ")"
+                            + (tail.isEmpty() ? "" : ": " + tail));
                 }
-                drainer.join(1500);
-                throw new IllegalStateException("Plugin post-install timed out after 20s");
-            }
-            if (hookExit != 0) {
-                String tail;
-                synchronized (tailBuf) {
-                    byte[] rawTail = tailBuf.toByteArray();
-                    int start = Math.max(0, rawTail.length - 512);
-                    tail = new String(rawTail, start, rawTail.length - start, StandardCharsets.UTF_8).trim();
-                }
-                throw new IllegalStateException("Plugin post-install failed (exit " + hookExit + ")"
-                        + (tail.isEmpty() ? "" : ": " + tail));
+            } finally {
+                pidFile.delete();
             }
             normalizeExtractedTree(targetDir, false, homePath);
         }

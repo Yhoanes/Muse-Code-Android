@@ -50,7 +50,7 @@ import java.util.Set;
 
 /**
  * Native in-app auto-updater for Muse Code for Android.
- * Checks GitHub Releases (Yhoanes/muse-android), downloads newer APKs
+ * Checks GitHub Releases (Yhoanes/Muse-Code-Android), downloads newer APKs
  * in the background with live progress, and installs silently via
  * rish (ADB Bridge / Shizuku) or via Android's standard PackageInstaller.
  */
@@ -65,7 +65,7 @@ public final class AppUpdateManager {
     public static final String STATE_READY = "ready";
 
     private static final String RELEASES_LATEST_URL =
-            "https://api.github.com/repos/Yhoanes/muse-android/releases/latest";
+            "https://api.github.com/repos/Yhoanes/Muse-Code-Android/releases/latest";
     private static final String USER_AGENT = "MuseCode-Android-Updater/" + RuntimeConfig.CORE_VERSION;
     private static final long MIN_AUTO_CHECK_GAP_MS = 45_000L;
     private static final String UPDATES_CHANNEL_ID = "mc_updates_channel";
@@ -552,10 +552,10 @@ public final class AppUpdateManager {
         String lower = host.trim().toLowerCase(Locale.ROOT);
         String path = url.getPath() != null ? url.getPath() : "";
         if ("api.github.com".equals(lower)) {
-            return path.startsWith("/repos/Yhoanes/muse-android/");
+            return path.startsWith("/repos/Yhoanes/Muse-Code-Android/");
         }
         if ("github.com".equals(lower)) {
-            return path.startsWith("/Yhoanes/muse-android/");
+            return path.startsWith("/Yhoanes/Muse-Code-Android/");
         }
         return "objects.githubusercontent.com".equals(lower)
                 || "release-assets.githubusercontent.com".equals(lower);

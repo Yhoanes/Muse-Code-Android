@@ -27,6 +27,7 @@ public final class UpdateApkProvider extends ContentProvider {
 
     @Override
     public boolean onCreate() {
+        com.mc.ide.core.CrashReporter.install(getContext());
         return true;
     }
 

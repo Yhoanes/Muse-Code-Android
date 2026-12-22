@@ -171,6 +171,33 @@ public final class AgyWebViewClient extends WebViewClient {
         return false;
     }
 
+    private boolean isSameDocumentFragmentNavigation(WebView v, Uri reqUri) {
+        try {
+            if (v == null || reqUri == null) {
+                return false;
+            }
+            String current = v.getUrl();
+            if (current == null || current.isEmpty() || "about:blank".equals(current)) {
+                return false;
+            }
+            Uri cur = Uri.parse(current);
+            if (!equalIgnoreFragment(cur, reqUri)) {
+                return false;
+            }
+            return !java.util.Objects.equals(cur.getFragment(), reqUri.getFragment());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean equalIgnoreFragment(Uri a, Uri b) {
+        return java.util.Objects.equals(a.getScheme(), b.getScheme())
+                && java.util.Objects.equals(a.getHost(), b.getHost())
+                && a.getPort() == b.getPort()
+                && java.util.Objects.equals(a.getPath(), b.getPath())
+                && java.util.Objects.equals(a.getQuery(), b.getQuery());
+    }
+
     @Override
     public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
         if (request == null || request.getUrl() == null) {
@@ -203,14 +230,23 @@ public final class AgyWebViewClient extends WebViewClient {
             return null;
         }
 
-        return assetServer.intercept(
-                context,
-                reqUri,
-                request.getMethod(),
-                port,
-                request.isForMainFrame(),
-                bridge.getBridgeAuthToken(),
-                bridge.getRawInterfaceName());
+        if (request.isForMainFrame() && isCore && isSameDocumentFragmentNavigation(v, reqUri)) {
+            return null;
+        }
+
+        try {
+            return assetServer.intercept(
+                    context,
+                    reqUri,
+                    request.getMethod(),
+                    port,
+                    request.isForMainFrame(),
+                    bridge.getBridgeAuthToken(),
+                    bridge.getRawInterfaceName());
+        } catch (Throwable t) {
+            Log.w(TAG, "asset intercept failed; passing request through: " + t.getMessage());
+            return null;
+        }
     }
 
     @Override
@@ -229,9 +265,17 @@ public final class AgyWebViewClient extends WebViewClient {
                 return null;
             }
             boolean isMain = "/".equals(u.getPath()) || u.getPath() == null || u.getPath().isEmpty();
-            return assetServer.intercept(
-                    context, u, "GET", port, isMain,
-                    bridge.getBridgeAuthToken(), bridge.getRawInterfaceName());
+            if (isMain && isSameDocumentFragmentNavigation(v, u)) {
+                return null;
+            }
+            try {
+                return assetServer.intercept(
+                        context, u, "GET", port, isMain,
+                        bridge.getBridgeAuthToken(), bridge.getRawInterfaceName());
+            } catch (Throwable t) {
+                Log.w(TAG, "asset intercept failed; passing request through: " + t.getMessage());
+                return null;
+            }
         } catch (Exception e) {
             return null;
         }

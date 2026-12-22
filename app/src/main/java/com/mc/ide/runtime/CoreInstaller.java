@@ -38,9 +38,7 @@ public final class CoreInstaller {
         Context ctx = rm.appContext();
         File runtimeDir = rm.getRuntimeDir();
         String expectedHash = getAssetManifestHash(ctx);
-        String runtimeStamp = expectedHash.isEmpty()
-                ? ""
-                : (expectedHash + ":" + com.mc.ide.BuildConfig.VERSION_CODE);
+        String runtimeStamp = expectedHash;
         boolean upToDate = isRuntimeUpToDate(rm, runtimeStamp);
 
         if (!upToDate) {

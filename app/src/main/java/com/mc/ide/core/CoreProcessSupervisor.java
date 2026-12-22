@@ -146,11 +146,12 @@ public final class CoreProcessSupervisor {
                 CoreLogWriter.closeQuietly(log);
                 log = null;
                 sleepInterruptible(delay);
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 if (stopping) {
                     break;
                 }
                 Log.e(TAG, "Muse Code start failed", e);
+                CrashReporter.reportNonFatal(appContext, "CoreProcessSupervisor.runCore", e);
                 CoreRuntimeState.lastError = ErrorText.describe(e);
                 CoreRuntimeState.notifyStateChanged();
                 CoreLogWriter.writeLine(log, "Muse Code start failed: " + CoreRuntimeState.lastError);
@@ -197,33 +198,46 @@ public final class CoreProcessSupervisor {
     }
 
     private void streamLog(Process proc, Writer log) {
+        // Keep draining stdout for the lifetime of the core process: a failing log line
+        // must never kill the sole pipe reader and stall the server on a full pipe.
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(proc.getInputStream()))) {
             String line;
             while ((line = reader.readLine()) != null) {
-                int zcIdx = line.indexOf("muse web: http");
-                if (zcIdx >= 0) {
-                    String url = line.substring(zcIdx + "muse web: ".length()).trim();
-                    synchronized (CoreRuntimeState.LAUNCH_URL_LOCK) {
-                        CoreRuntimeState.launchUrl = url;
-                        CoreRuntimeState.LAUNCH_URL_LOCK.notifyAll();
-                    }
-                    Log.i(TAG, "Captured Muse Code launch readiness signal on loopback");
-                    CoreLogWriter.writeLine(log, "muse web: [launch-token captured]");
-                    continue;
+                try {
+                    handleStreamLine(line, log);
+                } catch (Throwable t) {
+                    Log.w(TAG, "core log line handling failed; continuing to drain", t);
+                    CrashReporter.reportNonFatal(appContext, "CoreProcessSupervisor.streamLog", t);
                 }
-                String safeLine = CoreLogRedactor.redact(line);
-                Log.d(TAG, safeLine);
-                CoreLogWriter.writeLine(log, safeLine);
-                if (line.contains("android-oauth-complete")) {
-                    Log.i(TAG, "OAuth completed in browser; bringing Muse Code task to front");
-                    com.mc.ide.oauth.OAuthCallbackActivity.bringAppToFront(appContext);
-                }
-                openUrlWatcher.handleStreamLine(line);
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             Log.w(TAG, "log stream ended", e);
+            CrashReporter.reportNonFatal(appContext, "CoreProcessSupervisor.streamLog", e);
+            CoreLogWriter.writeLine(log, "log stream ended: " + ErrorText.describe(e));
         }
+    }
+
+    private void handleStreamLine(String line, Writer log) {
+        int zcIdx = line.indexOf("muse web: http");
+        if (zcIdx >= 0) {
+            String url = line.substring(zcIdx + "muse web: ".length()).trim();
+            synchronized (CoreRuntimeState.LAUNCH_URL_LOCK) {
+                CoreRuntimeState.launchUrl = url;
+                CoreRuntimeState.LAUNCH_URL_LOCK.notifyAll();
+            }
+            Log.i(TAG, "Captured Muse Code launch readiness signal on loopback");
+            CoreLogWriter.writeLine(log, "muse web: [launch-token captured]");
+            return;
+        }
+        String safeLine = CoreLogRedactor.redact(line);
+        Log.d(TAG, safeLine);
+        CoreLogWriter.writeLine(log, safeLine);
+        if (line.contains("android-oauth-complete")) {
+            Log.i(TAG, "OAuth completed in browser; bringing Muse Code task to front");
+            com.mc.ide.oauth.OAuthCallbackActivity.bringAppToFront(appContext);
+        }
+        openUrlWatcher.handleStreamLine(line);
     }
 
     private void sleepInterruptible(long ms) {
