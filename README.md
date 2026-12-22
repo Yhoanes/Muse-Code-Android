@@ -9,7 +9,7 @@
   <p><font color="#7d8590">Unofficial native <b>ARM64</b> Android client for Meta's <b>Muse Code</b> CLI, powered by the open-source MIT <b>Helicon</b> Web UI &amp; server — engineered by <a href="https://github.com/Yhoanes"><b>Yhoanes</b></a> (zero PRoot/Termux virtualization overhead).</font></p>
 
   <p>
-    <code>v1.5.1-r1</code> &nbsp;&bull;&nbsp;
+    <code>v1.5.1-r2</code> &nbsp;&bull;&nbsp;
     <code>Android 9.0+ (API 28+)</code> &nbsp;&bull;&nbsp;
     <code>ARM64 v8.0-A+</code> &nbsp;&bull;&nbsp;
     <code>Muse Code v1.5.1-R11278.1</code> &nbsp;&bull;&nbsp;
@@ -21,7 +21,7 @@
 
   <p>
     <a href="https://yhoanes.github.io/muse-android/"><b>Official Website</b></a> &nbsp;&bull;&nbsp;
-    <a href="https://github.com/Yhoanes/Muse-Code-Android/releases/latest"><b>Download Signed APK (v1.5.1-r1)</b></a> &nbsp;&bull;&nbsp;
+    <a href="https://github.com/Yhoanes/Muse-Code-Android/releases/latest"><b>Download Signed APK (v1.5.1-r2)</b></a> &nbsp;&bull;&nbsp;
     <a href="https://github.com/Yhoanes/antigravity-android-plugins"><b>ARM64 Plugin Marketplace</b></a>
   </p>
 
@@ -90,17 +90,17 @@
 ## Installation
 
 1. **Requirements:** Android 9.0+ (`API 28+`), `arm64-v8a` device, and a Meta account with Muse Code access (or a `META_API_KEY`).
-2. Download and install `MuseCode-v1.5.1-r1.apk` from Releases (accept Google Play Protect / *Install anyway* if prompted).
+2. Download and install `MuseCode-v1.5.1-r2.apk` from Releases (accept Google Play Protect / *Install anyway* if prompted).
 3. Grant **All files access** when Android opens the storage permission screen so Muse can read and edit your project folders.
 4. Choose **Sign in with Meta** (opens your browser for device-code OAuth) or tap **Set META_API_KEY** in the Android Keystore vault.
 5. Add a project folder (e.g., `/sdcard/Documents/MuseCode`) via **Browse** and start a thread.
 
-### Release Integrity (`v1.5.1-r1`)
+### Release Integrity (`v1.5.1-r2`)
 
 | Artifact | Value |
 | :--- | :--- |
-| APK Size | `177.30 MiB` (`MuseCode-v1.5.1-r1.apk`) |
-| APK SHA-256 | `cfb6f3186ab8676b42f820a3d76bb668f7a70e8bbec1a17abb62b8e924358543` |
+| APK Size | `177.30 MiB` (`MuseCode-v1.5.1-r2.apk`) |
+| APK SHA-256 | `f90a8badafe745f728b9fe71e7d4435093cdb66abc4009ffdfacf566469f82f9` |
 | Signing Cert SHA-256 | `57f8eeba1831682f87c7451fb5e26abb33535416ffcb9f7589257c5c74d179ec` (RSA-4096, APK v3) |
 | `muse-core.tar.zst` SHA-256 | `29923a7f04ac89f1a6b20dfa6443ac2e0172331ee41f72183ba56261e8274b32` |
 

@@ -256,7 +256,7 @@
 
   // Expose platform bridge consumed by patched Helicon SettingsPage.tsx & Home.tsx
   var platform = {
-    versionName: (A && typeof A.getAppVersion === "function") ? (A.getAppVersion() || "1.5.1-r1") : "1.5.1-r1",
+    versionName: (A && typeof A.getAppVersion === "function") ? (A.getAppVersion() || "1.5.1-r2") : "1.5.1-r2",
     isOled: function () { try { return localStorage.getItem("mc.oled") === "1"; } catch (_) { return false; } },
     setOled: applyOled,
     hasApiKey: function () { return Boolean(A && typeof A.hasMetaApiKeyAuth === "function" && A.hasMetaApiKeyAuth(TOKEN)); },

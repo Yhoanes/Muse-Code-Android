@@ -40,8 +40,8 @@ def main(argv):
     oauth_scheme = env.get("OAUTH_SCHEME", "musecode")
     app_name = env.get("APP_NAME", "Muse Code")
     min_api = env.get("MIN_API", "28")
-    version_code = env.get("VERSION_CODE", "1050101")
-    version_name = env.get("VERSION_NAME", "1.5.1-r1")
+    version_code = env.get("VERSION_CODE", "1050102")
+    version_name = env.get("VERSION_NAME", "1.5.1-r2")
     is_debug = os.environ.get("DEV_MODE", "0") == "1"
 
     pkg_dir = os.path.join(outdir, *pkg.split("."))
